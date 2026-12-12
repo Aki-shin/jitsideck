@@ -1,0 +1,253 @@
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ============================================================
+  # 0. Caddy — Automatic HTTPS (Let's Encrypt) for :443 and :8443
+  # ============================================================
+  caddy:
+    image: caddy:2-alpine
+    container_name: jitsideck-caddy
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+      - "${HTTPS_PORT:-8443}:8443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - jitsideck
+      - jitsi-web
+    networks:
+      meet.jitsi:
+        aliases:
+          - ${DOMAIN:-jitsi.local}
+
+  # ============================================================
+  # 1. JitsiDeck — Web Management Panel, JWT Engine, API & SQLite DB
+  # ============================================================
+  jitsideck:
+    image: jitsideck:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: jitsideck-panel
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-4000}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      APP_PUBLIC_URL: ${PANEL_PUBLIC_URL:-https://localhost}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-change-this-panel-session-secret-32chars}
+      DATABASE_PATH: /app/data/jitsideck.db
+      JITSI_DOMAIN: ${JITSI_PUBLIC_DOMAIN:-localhost:8443}
+      JITSI_PROTOCOL: ${JITSI_PROTOCOL:-https}
+      JITSI_XMPP_DOMAIN: ${XMPP_DOMAIN:-meet.jitsi}
+      JITSI_MUC_DOMAIN: ${XMPP_MUC_DOMAIN:-muc.meet.jitsi}
+      JITSI_WEB_INTERNAL_URL: ${JITSI_WEB_INTERNAL_URL:-http://jitsi-web:80}
+      JITSI_PROSODY_URL: ${JITSI_PROSODY_URL:-http://jitsi-prosody:5280}
+      JITSI_JICOFO_URL: ${JITSI_JICOFO_URL:-http://jitsi-jicofo:8888}
+      JITSI_JVB_URL: ${JITSI_JVB_URL:-http://jitsi-jvb:8080}
+      JITSI_JWT_ENABLED: "true"
+      JITSI_JWT_ALG: ${JITSI_JWT_ALG:-HS256}
+      JITSI_JWT_APP_ID: ${JWT_APP_ID:-jitsideck}
+      JITSI_JWT_APP_SECRET: ${JWT_APP_SECRET:-change-this-shared-prosody-jwt-secret}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-change-this-webhook-secret}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@jitsideck.local}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-change-me-on-deploy}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-false}
+    volumes:
+      - jitsideck_data:/app/data
+    networks:
+      meet.jitsi:
+
+  # ============================================================
+  # 2. Self-Hosted Jitsi Meet Web (Nginx + Jitsi Frontend)
+  # ============================================================
+  jitsi-web:
+    image: jitsi/web:${JITSI_IMAGE_VERSION:-stable}
+    container_name: jitsi-web
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - "80"
+    volumes:
+      - jitsi_web_config:/config
+      - jitsi_transcripts:/usr/share/jitsi-meet/transcripts
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost:8443}
+      BRANDING_DATA_URL: ${PANEL_PUBLIC_URL:-https://localhost}/api/branding
+      DISABLE_HTTPS: ${DISABLE_HTTPS:-1}
+      ENABLE_HTTP_REDIRECT: ${ENABLE_HTTP_REDIRECT:-0}
+      ENABLE_COLIBRI_WEBSOCKET: ${ENABLE_COLIBRI_WEBSOCKET:-1}
+      COLIBRI_WEBSOCKET_REGEX: jvb
+      ENABLE_AUTH: 1
+      ENABLE_GUESTS: 0
+      AUTH_TYPE: jwt
+      JWT_APP_ID: ${JWT_APP_ID:-jitsideck}
+      JWT_APP_SECRET: ${JWT_APP_SECRET:-change-this-shared-prosody-jwt-secret}
+      ENABLE_RECORDING: 0
+      ENABLE_LOBBY: 1
+      ENABLE_BREAKOUT_ROOMS: 0
+      ENABLE_PREJOIN_PAGE: 1
+      ENABLE_WELCOME_PAGE: 0
+      ENABLE_CLOSE_PAGE: 0
+      ENABLE_XMPP_WEBSOCKET: 1
+      XMPP_DOMAIN: ${XMPP_DOMAIN:-meet.jitsi}
+      XMPP_AUTH_DOMAIN: ${XMPP_AUTH_DOMAIN:-auth.meet.jitsi}
+      XMPP_BOSH_URL_BASE: http://jitsi-prosody:5280
+      XMPP_MUC_DOMAIN: ${XMPP_MUC_DOMAIN:-muc.meet.jitsi}
+      XMPP_RECORDER_DOMAIN: ${XMPP_RECORDER_DOMAIN:-recorder.meet.jitsi}
+      TZ: ${TZ:-Europe/Moscow}
+    networks:
+      meet.jitsi:
+
+  # ============================================================
+  # 3. Prosody XMPP Server (JWT Auth + Strict Moderation + Lobby)
+  # ============================================================
+  jitsi-prosody:
+    image: jitsi/prosody:${JITSI_IMAGE_VERSION:-stable}
+    container_name: jitsi-prosody
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - "5222"
+      - "5347"
+      - "5280"
+    volumes:
+      - jitsi_prosody_config:/config
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost:8443}
+      ENABLE_AUTH: 1
+      ENABLE_GUESTS: 0
+      AUTH_TYPE: jwt
+      JWT_APP_ID: ${JWT_APP_ID:-jitsideck}
+      JWT_APP_SECRET: ${JWT_APP_SECRET:-change-this-shared-prosody-jwt-secret}
+      JWT_ACCEPTED_ISSUERS: ${JWT_APP_ID:-jitsideck}
+      JWT_ACCEPTED_AUDIENCES: jitsi
+      JWT_ALLOW_EMPTY: 0
+      JWT_AUTH_TYPE: token
+      JWT_TOKEN_AUTH_MODULE: token_verification
+      XMPP_MUC_MODULES: token_lobby_bypass,token_affiliation
+      ENABLE_LOBBY: 1
+      ENABLE_BREAKOUT_ROOMS: 0
+      ENABLE_RECORDING: 0
+      ENABLE_XMPP_WEBSOCKET: 1
+      XMPP_DOMAIN: ${XMPP_DOMAIN:-meet.jitsi}
+      XMPP_AUTH_DOMAIN: ${XMPP_AUTH_DOMAIN:-auth.meet.jitsi}
+      XMPP_GUEST_DOMAIN: ${XMPP_GUEST_DOMAIN:-guest.meet.jitsi}
+      XMPP_MUC_DOMAIN: ${XMPP_MUC_DOMAIN:-muc.meet.jitsi}
+      XMPP_INTERNAL_MUC_DOMAIN: ${XMPP_INTERNAL_MUC_DOMAIN:-internal-muc.meet.jitsi}
+      XMPP_RECORDER_DOMAIN: ${XMPP_RECORDER_DOMAIN:-recorder.meet.jitsi}
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-jicofo-secret-pass}
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-jvb-secret-pass}
+      JIBRI_XMPP_PASSWORD: ${JIBRI_XMPP_PASSWORD:-jibri-xmpp-pass}
+      JIBRI_RECORDER_PASSWORD: ${JIBRI_RECORDER_PASSWORD:-jibri-rec-pass}
+      STUN_HOST: ${STUN_HOST:-}
+      STUN_PORT: ${STUN_PORT:-3478}
+      TURN_HOST: ${TURN_HOST:-}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURNS_HOST: ${TURNS_HOST:-}
+      TURNS_PORT: ${TURNS_PORT:-5349}
+      TURN_TRANSPORT: ${TURN_TRANSPORT:-udp,tcp}
+      TURN_CREDENTIALS: ${TURN_CREDENTIALS:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_PASSWORD: ${TURN_PASSWORD:-}
+      TURN_TTL: ${TURN_TTL:-86400}
+      TZ: ${TZ:-Europe/Moscow}
+    networks:
+      meet.jitsi:
+        aliases:
+          - xmpp.meet.jitsi
+
+  # ============================================================
+  # 4. Jicofo — Conference Focus
+  # ============================================================
+  jitsi-jicofo:
+    image: jitsi/jicofo:${JITSI_IMAGE_VERSION:-stable}
+    container_name: jitsi-jicofo
+    restart: unless-stopped
+    logging: *default-logging
+    expose:
+      - "8888"
+    volumes:
+      - jitsi_jicofo_config:/config
+    environment:
+      ENABLE_AUTH: 1
+      JICOFO_ENABLE_AUTH: 0
+      ENABLE_AUTO_OWNER: 0
+      ENABLE_MODERATOR_CHECKS: 1
+      JICOFO_ENABLE_REST: ${JICOFO_ENABLE_REST:-1}
+      JICOFO_ENABLE_HEALTH_CHECKS: ${JICOFO_ENABLE_HEALTH_CHECKS:-1}
+      AUTH_TYPE: jwt
+      ENABLE_RECORDING: 0
+      XMPP_DOMAIN: ${XMPP_DOMAIN:-meet.jitsi}
+      XMPP_AUTH_DOMAIN: ${XMPP_AUTH_DOMAIN:-auth.meet.jitsi}
+      XMPP_INTERNAL_MUC_DOMAIN: ${XMPP_INTERNAL_MUC_DOMAIN:-internal-muc.meet.jitsi}
+      XMPP_MUC_DOMAIN: ${XMPP_MUC_DOMAIN:-muc.meet.jitsi}
+      XMPP_RECORDER_DOMAIN: ${XMPP_RECORDER_DOMAIN:-recorder.meet.jitsi}
+      XMPP_SERVER: jitsi-prosody
+      JICOFO_AUTH_PASSWORD: ${JICOFO_AUTH_PASSWORD:-jicofo-secret-pass}
+      JIBRI_BREWERY_MUC: jibribrewery
+      TZ: ${TZ:-Europe/Moscow}
+    depends_on:
+      - jitsi-prosody
+    networks:
+      meet.jitsi:
+
+  # ============================================================
+  # 5. JVB — Jitsi Videobridge (WebRTC Media Router)
+  # ============================================================
+  jitsi-jvb:
+    image: jitsi/jvb:${JITSI_IMAGE_VERSION:-stable}
+    container_name: jitsi-jvb
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${JVB_PORT:-10000}:10000/udp"
+    volumes:
+      - jitsi_jvb_config:/config
+    environment:
+      DOCKER_HOST_ADDRESS: ${DOCKER_HOST_ADDRESS:-127.0.0.1}
+      JVB_ADVERTISE_IPS: ${JVB_ADVERTISE_IPS:-}
+      ENABLE_COLIBRI_WEBSOCKET: ${ENABLE_COLIBRI_WEBSOCKET:-1}
+      JVB_WS_SERVER_ID: jvb
+      PUBLIC_URL: ${PUBLIC_URL:-https://localhost:8443}
+      XMPP_AUTH_DOMAIN: ${XMPP_AUTH_DOMAIN:-auth.meet.jitsi}
+      XMPP_INTERNAL_MUC_DOMAIN: ${XMPP_INTERNAL_MUC_DOMAIN:-internal-muc.meet.jitsi}
+      XMPP_SERVER: jitsi-prosody
+      JVB_AUTH_PASSWORD: ${JVB_AUTH_PASSWORD:-jvb-secret-pass}
+      JVB_PORT: ${JVB_PORT:-10000}
+      JVB_STUN_SERVERS: ${JVB_STUN_SERVERS:-meet-jit-si-turnrelay.jitsi.net:443}
+      TZ: ${TZ:-Europe/Moscow}
+    depends_on:
+      - jitsi-prosody
+    networks:
+      meet.jitsi:
+        aliases:
+          - jvb
+
+volumes:
+  caddy_data:
+  caddy_config:
+  jitsideck_data:
+  jitsi_web_config:
+  jitsi_transcripts:
+  jitsi_prosody_config:
+  jitsi_jicofo_config:
+  jitsi_jvb_config:
+
+networks:
+  meet.jitsi:
+    driver: bridge

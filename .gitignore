@@ -1,0 +1,24 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets & environment files
+.env
+.env.local
+.env.*.local
+docker/.env
+*.pem
+*.key
+
+# Runtime data, SQLite DBs & backups
+data/
+backups/
+recordings/
+*.db
+*.db-wal
+*.db-shm
+
+# OS & logs
+.DS_Store
+Thumbs.db
+*.log

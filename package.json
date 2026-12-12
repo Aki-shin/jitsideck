@@ -1,0 +1,27 @@
+{
+  "name": "jitsideck",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight self-hosted Frosted Glass management panel for Jitsi Meet",
+  "workspaces": [
+    "packages/shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "npm run build:shared && concurrently -n api,web -c cyan,magenta \"npm --workspace server run dev\" \"npm --workspace client run dev\"",
+    "dev:server": "npm run build:shared && npm --workspace server run dev",
+    "dev:client": "npm run build:shared && npm --workspace client run dev",
+    "build:shared": "npm --workspace @jitsideck/shared run build",
+    "build": "npm run build:shared && npm --workspace server run build && npm --workspace client run build",
+    "start": "npm --workspace server run start",
+    "typecheck": "npm run build:shared && npm --workspace server run typecheck && npm --workspace client run typecheck",
+    "test": "npm run build:shared && npm --workspace server run test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

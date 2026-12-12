@@ -1,0 +1,22 @@
+# Standalone deployment of the JitsiDeck web panel on top of an existing Self-Hosted Jitsi stack
+# (without Caddy or bundled Jitsi containers — bring your own reverse proxy)
+services:
+  jitsideck:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: jitsideck-panel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-4000}:4000"
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_PATH: /app/data/jitsideck.db
+    volumes:
+      - jitsideck_data:/app/data
+
+volumes:
+  jitsideck_data:
