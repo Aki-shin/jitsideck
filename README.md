@@ -4,7 +4,7 @@
 
 **Lightweight, fast self-hosted web management panel for Jitsi Meet**
 
-*Frosted Glass UI · Enterprise OIDC SSO & LDAP/AD · Custom RBAC Roles · Proxy-Free Jitsi Module Monitoring · TURN/STUN UI*
+*Frosted Glass UI · Direct 1-on-1 Contact Calling · Enterprise OIDC SSO & LDAP/AD · Custom RBAC Roles · Proxy-Free Jitsi Monitoring · TURN/STUN UI*
 
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B%20%7C%2024%20LTS-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED?logo=docker&logoColor=white)](docker/docker-compose.yml)
@@ -58,6 +58,7 @@ Self-hosted **Jitsi Meet** excels at WebRTC audio and video, but out of the box 
 
 - **Minimal Frosted Glass UI** — crisp, distraction-free interface with instant responsiveness, a live active-calls counter in the header, multi-language support (switchable in **Settings → Profile**), and an unobtrusive alert indicator that appears only when a Jitsi module has an issue.
 - **Quick Calls + Reusable Rooms** — permanent rooms and temporary rooms (auto-removed 15 minutes after the last participant leaves), optional direct guest URLs (`/meeting/<slug>`) without sign-in, and revocable role-based invite links (`/join/<code>`).
+- **Contacts, Live Presence & Direct 1-on-1 Calls** — filter teammates by **Online**, **Busy**, or **Offline** status in real time over WebSocket, start instant 1-on-1 P2P audio or video calls with a soft Web Audio ringtone, global incoming/outgoing call overlay, and native **Browser Desktop Notifications** for background tabs.
 - **Complete Jitsi Room Configuration** — 4 organized tabs covering video/audio codecs (`AV1`, `VP9`, `VP8`, `H.264`), P2P, Simulcast, Prejoin, Lobby, custom 30-button Jitsi toolbar presets, custom room background images, theme colors, plus **global Default Room settings** applied automatically to quick calls and new rooms.
 - **Enterprise Auth Out of the Box (SSO + LDAP / Active Directory)** — local username accounts, **OpenID Connect (OIDC + PKCE S256 + JWKS)**, and **LDAP / Active Directory** (`LDAPS` / `StartTLS`, Service Bind and Direct Bind) with **priority-ordered group-to-role mapping**.
 - **Dynamic RBAC with Roles CRUD** — built-in and custom roles with 7 granular permissions applied live, paired with strict **Prosody JWT** enforcement (`HS256` / `RS256`) so guests can never hijack moderation or end a meeting for everyone.

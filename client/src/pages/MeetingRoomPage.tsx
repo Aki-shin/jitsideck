@@ -15,7 +15,7 @@ import type {
   LiveParticipantState,
   RoomInviteDTO,
 } from '@jitsideck/shared';
-import { api, ApiError } from '../api/client';
+import { api, ApiError, getStoredToken } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n';
 import { Badge, Button, Card, CopyButton, Input } from '../components/ui/Primitives';
@@ -69,7 +69,26 @@ export function MeetingRoomPage() {
   const [joined, setJoined] = useState(false);
 
   const sessionIdRef = useRef<string | null>(null);
+  const activeCallSlugRef = useRef<string | null>(null);
   const participantsRef = useRef<LiveParticipantState[]>([]);
+
+  const reportCallState = useCallback((roomSlug: string, inCall: boolean, keepalive = false) => {
+    if (keepalive) {
+      const token = getStoredToken();
+      if (!token) return;
+      void fetch('/api/contacts/call-state', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ roomSlug, inCall }),
+        keepalive: true,
+      }).catch(() => {});
+      return;
+    }
+    void api.post('/api/contacts/call-state', { roomSlug, inCall }).catch(() => {});
+  }, []);
 
   const loadInvites = useCallback(async (roomId: string) => {
     try {
@@ -191,14 +210,40 @@ export function MeetingRoomPage() {
   }, [joined, joinData, user]);
 
   useEffect(() => {
+    if (!joinData || !user) return;
+    const activeSlug = joinData.room.slug;
+    activeCallSlugRef.current = activeSlug;
+    reportCallState(activeSlug, true);
+    const onBeforeUnload = () => {
+      if (activeCallSlugRef.current === activeSlug) {
+        activeCallSlugRef.current = null;
+        reportCallState(activeSlug, false, true);
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (activeCallSlugRef.current === activeSlug) {
+        activeCallSlugRef.current = null;
+        reportCallState(activeSlug, false);
+      }
+    };
+  }, [joinData, user, reportCallState]);
+
+  useEffect(() => {
     return () => {
       if (sessionIdRef.current) {
         const sid = sessionIdRef.current;
         sessionIdRef.current = null;
         void api.post(`/api/sessions/${sid}/end`, {}).catch(() => {});
       }
+      if (activeCallSlugRef.current) {
+        const activeSlug = activeCallSlugRef.current;
+        activeCallSlugRef.current = null;
+        reportCallState(activeSlug, false);
+      }
     };
-  }, []);
+  }, [reportCallState]);
 
   const handleConferenceJoined = useCallback(
     (mode: 'jitsi' | 'demo') => {
@@ -219,18 +264,24 @@ export function MeetingRoomPage() {
   );
 
   const handleConferenceLeft = useCallback(() => {
+    const isDirect = Boolean(joinData?.room.slug.startsWith('direct-'));
+    if (activeCallSlugRef.current) {
+      const activeSlug = activeCallSlugRef.current;
+      activeCallSlugRef.current = null;
+      reportCallState(activeSlug, false);
+    }
     if (sessionIdRef.current) {
       const sid = sessionIdRef.current;
       sessionIdRef.current = null;
       void api.post(`/api/sessions/${sid}/end`, {}).catch(() => {});
     }
     if (user) {
-      navigate('/');
+      navigate(isDirect ? '/?tab=contacts' : '/');
     } else {
       setJoinData(null);
       setJoined(false);
     }
-  }, [navigate, user]);
+  }, [joinData, navigate, reportCallState, user]);
 
   const defaultGuestInvite = invites.find((i) => !i.isRevoked && i.role === 'GUEST');
   const shareUrl = joinData?.room.allowPublicJoin
@@ -364,6 +415,8 @@ export function MeetingRoomPage() {
     );
   }
 
+  const isDirectCall = Boolean(joinData?.room.slug.startsWith('direct-'));
+
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       {/* Slim minimal bar — zero duplicated Jitsi controls */}
@@ -372,15 +425,26 @@ export function MeetingRoomPage() {
           <Button
             size="xs"
             variant="ghost"
-            title={user ? t('Back to rooms') : t('Leave call')}
+            title={
+              user
+                ? isDirectCall
+                  ? t('Back to contacts')
+                  : t('Back to rooms')
+                : t('Leave call')
+            }
             onClick={() => {
+              if (activeCallSlugRef.current) {
+                const activeSlug = activeCallSlugRef.current;
+                activeCallSlugRef.current = null;
+                reportCallState(activeSlug, false);
+              }
               if (sessionIdRef.current) {
                 void api.post(`/api/sessions/${sessionIdRef.current}/end`, {}).catch(() => {});
                 sessionIdRef.current = null;
               }
               bridgeRef.current?.hangup();
               if (user) {
-                navigate('/');
+                navigate(isDirectCall ? '/?tab=contacts' : '/');
               } else {
                 setJoinData(null);
                 setJoined(false);
@@ -388,16 +452,19 @@ export function MeetingRoomPage() {
             }}
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">{user ? t('Rooms') : t('Leave')}</span>
+            <span className="hidden sm:inline">
+              {user ? (isDirectCall ? t('Contacts') : t('Rooms')) : t('Leave')}
+            </span>
           </Button>
           <span className="h-3.5 w-px bg-slate-300/70" />
           <h1 className="truncate text-sm font-medium text-slate-900">{joinData.room.name}</h1>
+          {isDirectCall && <Badge tone="emerald">{t('Direct call')}</Badge>}
           {!user && <Badge tone="cyan">{t('Guest')}</Badge>}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <CopyButton value={shareUrl} label={t('Link')} size="xs" />
-          {user && (
+          {!isDirectCall && <CopyButton value={shareUrl} label={t('Link')} size="xs" />}
+          {user && !isDirectCall && (
             <Button
               size="xs"
               variant={sidebarOpen ? 'primary' : 'secondary'}

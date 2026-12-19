@@ -9,6 +9,7 @@ import { getDb, initSchema } from './db/client.js';
 import { seedDatabase } from './db/seed.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { brandingRoutes } from './routes/branding.routes.js';
+import { contactsRoutes } from './routes/contacts.routes.js';
 import { invitesRoutes } from './routes/invites.routes.js';
 import { presetsRoutes } from './routes/presets.routes.js';
 import { rolesRoutes } from './routes/roles.routes.js';
@@ -134,11 +135,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       return;
     }
 
-    realtimeHub.addClient(socket);
+    realtimeHub.addClient(socket, authedUser.id);
     socket.send(
       JSON.stringify({
         type: 'connected',
-        payload: { message: 'JitsiDeck Realtime Hub connected' },
+        payload: { message: 'JitsiDeck Realtime Hub connected', userId: authedUser.id },
         timestamp: new Date().toISOString(),
       }),
     );
@@ -149,6 +150,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(brandingRoutes);
   await app.register(rolesRoutes);
   await app.register(usersRoutes);
+  await app.register(contactsRoutes);
   await app.register(presetsRoutes);
   await app.register(roomsRoutes);
   await app.register(invitesRoutes);

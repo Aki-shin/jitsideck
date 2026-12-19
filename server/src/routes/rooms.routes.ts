@@ -159,6 +159,7 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
 
     const user = request.authUser!;
     const rooms = rows.map(mapRoomRow).filter((room) => {
+      if (room.slug.startsWith('direct-')) return false;
       if (user.permissions?.canDeleteAnyRoom || room.ownerId === user.id) return true;
       if (room.allowedUserIds.length === 0) return true;
       return room.allowedUserIds.includes(user.id);
@@ -433,7 +434,12 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const body = (request.body as { asGuest?: boolean; displayName?: string } | undefined) ?? {};
-    const canModerate = Boolean(user.permissions?.canModerateRooms) || room.ownerId === user.id;
+    const isDirectCallParticipant =
+      room.slug.startsWith('direct-') && room.allowedUserIds.includes(user.id);
+    const canModerate =
+      Boolean(user.permissions?.canModerateRooms) ||
+      room.ownerId === user.id ||
+      isDirectCallParticipant;
     const isModerator = canModerate && !body.asGuest;
 
     const settings = getStoredSettings();

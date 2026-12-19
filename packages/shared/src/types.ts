@@ -449,3 +449,43 @@ export interface KnockingParticipant {
   name: string;
   requestedAt: string;
 }
+
+export type PresenceStatus = 'ONLINE' | 'BUSY' | 'OFFLINE';
+export type DirectCallMode = 'AUDIO' | 'VIDEO';
+export type DirectCallStatus =
+  | 'RINGING'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'CANCELLED'
+  | 'MISSED'
+  | 'BUSY';
+
+export interface ContactDTO {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  role: UserRole;
+  roleName: string;
+  roleColor: RoleColor;
+  status: PresenceStatus;
+}
+
+export interface DirectCallPeerDTO {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+}
+
+export interface DirectCallDTO {
+  id: string;
+  roomId: string;
+  roomSlug: string;
+  mode: DirectCallMode;
+  status: DirectCallStatus;
+  caller: DirectCallPeerDTO;
+  callee: DirectCallPeerDTO;
+  createdAt: string;
+  expiresAt: string;
+}

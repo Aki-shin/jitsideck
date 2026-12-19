@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { CallSessionDTO } from '@jitsideck/shared';
 import { getDb } from '../db/client.js';
 import { requireAuth } from '../services/auth.service.js';
+import { updateUserCallState } from '../services/direct-calls.service.js';
 import { realtimeHub } from '../services/realtime.service.js';
 import {
   clearTempRoomExpirationWhileLive,
@@ -56,6 +57,8 @@ export async function sessionsRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const db = getDb();
+    updateUserCallState(request.authUser!.id, room.slug, true);
+
     // Reuse active session if already open for this room
     const existing = db
       .prepare("SELECT * FROM call_sessions WHERE room_slug = ? AND status = 'ACTIVE' LIMIT 1")
@@ -209,6 +212,8 @@ export async function sessionsRoutes(app: FastifyInstance): Promise<void> {
       `).run(nowIso, String(row.room_id));
       scheduleTempRoomExpiration(String(row.room_id));
     }
+
+    updateUserCallState(request.authUser!.id, String(row.room_slug), false);
 
     realtimeHub.broadcast({
       type: 'session.ended',

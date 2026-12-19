@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Save, KeyRound, User as UserIcon, Languages } from 'lucide-react';
+import { Save, KeyRound, User as UserIcon, Languages, Bell } from 'lucide-react';
 import { api, setStoredToken } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { LOCALE_OPTIONS, localizeRoleName, translate, useI18n } from '../../i18n';
 import { resetRealtimeConnection } from '../../hooks/useRealtime';
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+  showTestNotification,
+  type BrowserNotificationPermission,
+} from '../../utils/callNotifications';
 import { Badge, Button, Card, Input, PasswordInput, cn } from '../ui/Primitives';
 
 export function ProfileSettingsPanel() {
@@ -24,6 +30,31 @@ export function ProfileSettingsPanel() {
   const [pwFeedback, setPwFeedback] = useState<{ tone: 'success' | 'error'; text: string } | null>(
     null,
   );
+  const [notifPerm, setNotifPerm] = useState<BrowserNotificationPermission>(() =>
+    getNotificationPermission(),
+  );
+  const [requestingNotif, setRequestingNotif] = useState(false);
+
+  const handleEnableNotifications = async () => {
+    setRequestingNotif(true);
+    try {
+      const next = await requestNotificationPermission();
+      setNotifPerm(next);
+      if (next === 'granted') {
+        toast(t('Browser notifications enabled'), 'success');
+      } else if (next === 'denied') {
+        toast(t('Notifications are blocked in your browser settings'), 'info');
+      }
+    } finally {
+      setRequestingNotif(false);
+    }
+  };
+
+  const handleTestNotification = () => {
+    if (showTestNotification(t)) {
+      toast(t('Test notification sent'), 'success');
+    }
+  };
 
   useEffect(() => {
     setName(user?.name ?? '');
@@ -246,6 +277,60 @@ export function ProfileSettingsPanel() {
                 {t(opt.labelKey)}
               </button>
             ))}
+          </div>
+        </div>
+      </Card>
+
+      {/* Browser notifications card */}
+      <Card className="p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900/5 text-slate-700">
+              <Bell className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {t('Browser notifications')}
+                </h3>
+                {notifPerm === 'granted' && <Badge tone="emerald">{t('Enabled')}</Badge>}
+                {notifPerm === 'default' && <Badge tone="slate">{t('Off')}</Badge>}
+                {notifPerm === 'denied' && <Badge tone="rose">{t('Blocked')}</Badge>}
+                {notifPerm === 'unsupported' && <Badge tone="slate">{t('Unavailable')}</Badge>}
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {notifPerm === 'granted' &&
+                  t('Desktop alerts are enabled for incoming direct calls.')}
+                {notifPerm === 'default' &&
+                  t(
+                    'Receive desktop alerts for incoming calls even when this tab is in the background.',
+                  )}
+                {notifPerm === 'denied' &&
+                  t(
+                    'Notifications are blocked in your browser site settings. Allow them via the address bar lock icon.',
+                  )}
+                {notifPerm === 'unsupported' &&
+                  t('This browser does not support desktop notifications.')}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {notifPerm === 'default' && (
+              <Button
+                size="sm"
+                disabled={requestingNotif}
+                onClick={() => void handleEnableNotifications()}
+              >
+                <Bell className="h-3.5 w-3.5" />
+                <span>{t('Enable')}</span>
+              </Button>
+            )}
+            {notifPerm === 'granted' && (
+              <Button size="sm" variant="secondary" onClick={handleTestNotification}>
+                <span>{t('Test')}</span>
+              </Button>
+            )}
           </div>
         </div>
       </Card>

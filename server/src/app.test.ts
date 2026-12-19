@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { clearAuthSettingsCache } from './services/auth-settings.service.js';
 import { consumeWsTicket, resolveExternalUserRole } from './services/auth.service.js';
 import { isEncryptedSecret } from './services/crypto.service.js';
+import { clearDirectCallsForTests } from './services/direct-calls.service.js';
 import { clearSettingsCache, getStoredSettings } from './services/jitsi-jwt.service.js';
 import {
   clearModulesHealthCache,
@@ -19,6 +20,7 @@ import {
 } from './services/jitsi-modules.service.js';
 import { escapeLdapDnValue, escapeLdapFilterValue } from './services/ldap.service.js';
 import { clearOidcDiscoveryCache } from './services/oidc.service.js';
+import { realtimeHub, type RealtimeSocket } from './services/realtime.service.js';
 import { clearRolesCache } from './services/roles.service.js';
 import { clearRoomDefaultsCache } from './services/room-defaults.service.js';
 import { purgeExpiredTemporaryRooms } from './services/room-cleanup.service.js';
@@ -39,6 +41,8 @@ describe('JitsiDeck Backend API', () => {
     clearOidcDiscoveryCache();
     clearRolesCache();
     clearRoomDefaultsCache();
+    clearDirectCallsForTests();
+    realtimeHub.resetForTests();
     app = await buildApp({ dbPath: ':memory:', logger: false, serveClient: false });
     await app.ready();
   });
@@ -52,6 +56,8 @@ describe('JitsiDeck Backend API', () => {
     clearOidcDiscoveryCache();
     clearRolesCache();
     clearRoomDefaultsCache();
+    clearDirectCallsForTests();
+    realtimeHub.resetForTests();
   });
 
   it('responds to /api/health', async () => {
@@ -1243,5 +1249,222 @@ jitsi_jvb_conferences_by_size_bucket{le="1.0"} 0.0
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }
+  });
+
+  it('tracks live contact presence and orchestrates 1-on-1 direct calls (ring, decline, cancel, accept, call-state)', async () => {
+    const createMockSocket = () => {
+      const messages: Array<{ type: string; payload: Record<string, unknown> }> = [];
+      const listeners: Record<string, Array<() => void>> = { close: [], error: [] };
+      const sock: RealtimeSocket & {
+        messages: typeof messages;
+        triggerClose: () => void;
+      } = {
+        readyState: 1,
+        messages,
+        send(data: string) {
+          messages.push(JSON.parse(data));
+        },
+        on(event, listener) {
+          listeners[event].push(listener);
+        },
+        triggerClose() {
+          this.readyState = 3;
+          for (const fn of listeners.close) fn();
+        },
+      };
+      return sock;
+    };
+
+    const adminMe = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+    ).json().user as { id: string };
+
+    const memberMe = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { authorization: `Bearer ${memberToken}` },
+      })
+    ).json().user as { id: string };
+
+    // 1. Before WS connection, contacts are OFFLINE and calling an offline user returns 409
+    const initialContacts = await app.inject({
+      method: 'GET',
+      url: '/api/contacts',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(initialContacts.statusCode, 200);
+    const memberInitial = initialContacts
+      .json()
+      .contacts.find((c: { id: string }) => c.id === memberMe.id);
+    assert.ok(memberInitial);
+    assert.equal(memberInitial.status, 'OFFLINE');
+
+    const callOffline = await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { calleeId: memberMe.id, mode: 'VIDEO' },
+    });
+    assert.equal(callOffline.statusCode, 409);
+
+    const callSelf = await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { calleeId: adminMe.id, mode: 'VIDEO' },
+    });
+    assert.equal(callSelf.statusCode, 400);
+
+    // 2. Connect both users -> status flips to ONLINE
+    const adminSock = createMockSocket();
+    const memberSock = createMockSocket();
+    realtimeHub.addClient(adminSock, adminMe.id);
+    realtimeHub.addClient(memberSock, memberMe.id);
+
+    const onlineContacts = await app.inject({
+      method: 'GET',
+      url: '/api/contacts',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(onlineContacts.statusCode, 200);
+    const memberOnline = onlineContacts
+      .json()
+      .contacts.find((c: { id: string }) => c.id === memberMe.id);
+    assert.equal(memberOnline.status, 'ONLINE');
+    assert.ok(onlineContacts.json().counts.online >= 1);
+
+    // 3. Start an AUDIO direct call -> delivers call.incoming, hides direct room from /api/rooms, sets BUSY
+    const startAudio = await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { calleeId: memberMe.id, mode: 'AUDIO' },
+    });
+    assert.equal(startAudio.statusCode, 201);
+    const audioCall = startAudio.json().call;
+    assert.equal(audioCall.mode, 'AUDIO');
+    assert.equal(audioCall.status, 'RINGING');
+    assert.ok(String(audioCall.roomSlug).startsWith('direct-'));
+    assert.ok(memberSock.messages.some((m) => m.type === 'call.incoming'));
+
+    // Private direct room must NOT clutter /api/rooms
+    const roomsList = await app.inject({
+      method: 'GET',
+      url: '/api/rooms',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.ok(
+      !roomsList.json().rooms.some((r: { slug: string }) => r.slug === audioCall.roomSlug),
+    );
+
+    // Both peers show BUSY while ringing
+    const busyCheck = await app.inject({
+      method: 'GET',
+      url: '/api/contacts',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(
+      busyCheck.json().contacts.find((c: { id: string }) => c.id === memberMe.id).status,
+      'BUSY',
+    );
+    assert.equal(busyCheck.json().outgoingCall?.id, audioCall.id);
+
+    // 4. Callee declines -> cleans up temp room, notifies caller, restores ONLINE
+    const declineRes = await app.inject({
+      method: 'POST',
+      url: `/api/calls/${audioCall.id}/decline`,
+      headers: { authorization: `Bearer ${memberToken}` },
+      payload: {},
+    });
+    assert.equal(declineRes.statusCode, 200);
+    assert.ok(adminSock.messages.some((m) => m.type === 'call.declined'));
+    const deletedRoom = getDb().prepare('SELECT id FROM rooms WHERE id = ?').get(audioCall.roomId);
+    assert.equal(deletedRoom, undefined);
+
+    const afterDecline = await app.inject({
+      method: 'GET',
+      url: '/api/contacts',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(
+      afterDecline.json().contacts.find((c: { id: string }) => c.id === memberMe.id).status,
+      'ONLINE',
+    );
+
+    // 5. Caller starts VIDEO call and cancels it
+    const startCancel = await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { calleeId: memberMe.id, mode: 'VIDEO' },
+    });
+    assert.equal(startCancel.statusCode, 201);
+    const cancelledCallId = startCancel.json().call.id;
+    const cancelRes = await app.inject({
+      method: 'POST',
+      url: `/api/calls/${cancelledCallId}/cancel`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {},
+    });
+    assert.equal(cancelRes.statusCode, 200);
+    assert.ok(memberSock.messages.some((m) => m.type === 'call.cancelled'));
+
+    // 6. Start VIDEO call -> callee accepts -> both can mint join-token with P2P & prejoin disabled
+    const startVideo = await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { calleeId: memberMe.id, mode: 'VIDEO' },
+    });
+    assert.equal(startVideo.statusCode, 201);
+    const videoCall = startVideo.json().call;
+
+    const acceptRes = await app.inject({
+      method: 'POST',
+      url: `/api/calls/${videoCall.id}/accept`,
+      headers: { authorization: `Bearer ${memberToken}` },
+      payload: {},
+    });
+    assert.equal(acceptRes.statusCode, 200);
+    assert.ok(adminSock.messages.some((m) => m.type === 'call.accepted'));
+
+    // Plain MEMBER callee joins private direct room cleanly without moderator lockout
+    const memberJoin = await app.inject({
+      method: 'POST',
+      url: `/api/rooms/${videoCall.roomSlug}/join-token`,
+      headers: { authorization: `Bearer ${memberToken}` },
+      payload: {},
+    });
+    assert.equal(memberJoin.statusCode, 200);
+    assert.equal(memberJoin.json().isModerator, true);
+    assert.equal(memberJoin.json().effectiveConfig.enableP2P, true);
+    assert.equal(memberJoin.json().effectiveConfig.prejoinPageEnabled, false);
+
+    // 7. Call-state updates toggle BUSY -> ONLINE cleanly when leaving the meeting
+    await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call-state',
+      headers: { authorization: `Bearer ${memberToken}` },
+      payload: { roomSlug: videoCall.roomSlug, inCall: true },
+    });
+    assert.equal(realtimeHub.getUserPresence(memberMe.id), 'BUSY');
+
+    await app.inject({
+      method: 'POST',
+      url: '/api/contacts/call-state',
+      headers: { authorization: `Bearer ${memberToken}` },
+      payload: { roomSlug: videoCall.roomSlug, inCall: false },
+    });
+    assert.equal(realtimeHub.getUserPresence(memberMe.id), 'ONLINE');
+
+    // 8. Disconnecting socket marks user OFFLINE
+    memberSock.triggerClose();
+    adminSock.triggerClose();
+    assert.equal(realtimeHub.getUserPresence(memberMe.id), 'OFFLINE');
   });
 });

@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { I18nProvider, useI18n } from './i18n';
 import { AppLayout } from './components/layout/AppLayout';
+import { DirectCallOverlay } from './components/calls/DirectCallOverlay';
 
 // Route-level code splitting + hover prefetch loaders
 const loadLoginPage = () => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }));
@@ -89,6 +90,7 @@ export function App() {
       <ToastProvider>
         <AuthProvider>
           <BrowserRouter>
+          <DirectCallOverlay />
           <Routes>
             <Route
               path="/join/:code"
