@@ -98,10 +98,10 @@
 }
 
 .glass-spotlight:focus-within {
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.84);
   box-shadow:
     0 0 0 1px rgba(15, 23, 42, 0.12),
-    0 0 0 4px rgba(14, 165, 233, 0.14),
+    0 0 0 3px rgba(15, 23, 42, 0.07),
     0 18px 42px -14px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 1);
 }

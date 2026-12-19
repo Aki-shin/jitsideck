@@ -12,6 +12,7 @@ import { brandingRoutes } from './routes/branding.routes.js';
 import { contactsRoutes } from './routes/contacts.routes.js';
 import { invitesRoutes } from './routes/invites.routes.js';
 import { presetsRoutes } from './routes/presets.routes.js';
+import { pushRoutes } from './routes/push.routes.js';
 import { rolesRoutes } from './routes/roles.routes.js';
 import { roomsRoutes } from './routes/rooms.routes.js';
 import { sessionsRoutes } from './routes/sessions.routes.js';
@@ -151,6 +152,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(rolesRoutes);
   await app.register(usersRoutes);
   await app.register(contactsRoutes);
+  await app.register(pushRoutes);
   await app.register(presetsRoutes);
   await app.register(roomsRoutes);
   await app.register(invitesRoutes);
@@ -178,7 +180,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         ) {
           res.setHeader('Cache-Control', 'public, max-age=604800');
           res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-        } else if (normalized.endsWith('/index.html')) {
+        } else if (
+          normalized.endsWith('/index.html') ||
+          normalized.endsWith('/sw.js') ||
+          normalized.endsWith('/manifest.webmanifest')
+        ) {
           res.setHeader('Cache-Control', 'no-cache');
         }
       },

@@ -469,6 +469,13 @@ export interface ContactDTO {
   roleName: string;
   roleColor: RoleColor;
   status: PresenceStatus;
+  hasPush: boolean;
+}
+
+export interface PushConfigDTO {
+  enabled: boolean;
+  publicKey: string;
+  subscriptionCount: number;
 }
 
 export interface DirectCallPeerDTO {

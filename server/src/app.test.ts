@@ -24,6 +24,7 @@ import { realtimeHub, type RealtimeSocket } from './services/realtime.service.js
 import { clearRolesCache } from './services/roles.service.js';
 import { clearRoomDefaultsCache } from './services/room-defaults.service.js';
 import { purgeExpiredTemporaryRooms } from './services/room-cleanup.service.js';
+import { clearWebPushCache } from './services/web-push.service.js';
 
 describe('JitsiDeck Backend API', () => {
   let app: FastifyInstance;
@@ -42,6 +43,7 @@ describe('JitsiDeck Backend API', () => {
     clearRolesCache();
     clearRoomDefaultsCache();
     clearDirectCallsForTests();
+    clearWebPushCache();
     realtimeHub.resetForTests();
     app = await buildApp({ dbPath: ':memory:', logger: false, serveClient: false });
     await app.ready();
@@ -57,6 +59,7 @@ describe('JitsiDeck Backend API', () => {
     clearRolesCache();
     clearRoomDefaultsCache();
     clearDirectCallsForTests();
+    clearWebPushCache();
     realtimeHub.resetForTests();
   });
 
@@ -1466,5 +1469,201 @@ jitsi_jvb_conferences_by_size_bucket{le="1.0"} 0.0
     memberSock.triggerClose();
     adminSock.triggerClose();
     assert.equal(realtimeHub.getUserPresence(memberMe.id), 'OFFLINE');
+  });
+
+  it('encrypts RFC 8291 Web Push payloads, signs VAPID ES256, wakes offline iOS/desktop contacts, and prunes 410 Gone', async () => {
+    // 1. Fetch VAPID public key & verify encrypted storage at rest in SQLite
+    const cfgRes = await app.inject({
+      method: 'GET',
+      url: '/api/push/config',
+      headers: { authorization: `Bearer ${memberToken}` },
+    });
+    assert.equal(cfgRes.statusCode, 200);
+    const { publicKey: vapidPubB64 } = cfgRes.json() as {
+      enabled: boolean;
+      publicKey: string;
+      subscriptionCount: number;
+    };
+    const vapidPubBuf = Buffer.from(vapidPubB64, 'base64url');
+    assert.equal(vapidPubBuf.length, 65);
+    assert.equal(vapidPubBuf[0], 0x04);
+
+    const rawVapidRow = getDb()
+      .prepare('SELECT value_json FROM settings WHERE key = ?')
+      .get('web_push_vapid_keys') as { value_json: string };
+    const parsedVapidRow = JSON.parse(rawVapidRow.value_json);
+    assert.equal(isEncryptedSecret(parsedVapidRow.privateKeyJwk), true);
+
+    // 2. Generate a real P-256 client keypair + 16-byte auth secret (simulating iPhone Safari PushManager)
+    const clientEcdh = crypto.createECDH('prime256v1');
+    clientEcdh.generateKeys();
+    const uaPublic = clientEcdh.getPublicKey();
+    const authSecret = crypto.randomBytes(16);
+
+    const decryptRfc8291 = (body: Buffer): string => {
+      const salt = body.subarray(0, 16);
+      const rs = body.readUInt32BE(16);
+      assert.equal(rs, 4096);
+      const idlen = body[20];
+      assert.equal(idlen, 65);
+      const asPublic = body.subarray(21, 21 + idlen);
+      const ciphertextWithTag = body.subarray(21 + idlen);
+      const ciphertext = ciphertextWithTag.subarray(0, ciphertextWithTag.length - 16);
+      const tag = ciphertextWithTag.subarray(ciphertextWithTag.length - 16);
+
+      const ecdhSecret = clientEcdh.computeSecret(asPublic);
+      const keyInfo = Buffer.concat([Buffer.from('WebPush: info\0', 'ascii'), uaPublic, asPublic]);
+      const ikm = Buffer.from(crypto.hkdfSync('sha256', ecdhSecret, authSecret, keyInfo, 32));
+      const cek = Buffer.from(
+        crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0', 'ascii'), 16),
+      );
+      const nonce = Buffer.from(
+        crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0', 'ascii'), 12),
+      );
+      const decipher = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+      decipher.setAuthTag(tag);
+      const padded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+      assert.equal(padded[padded.length - 1], 0x02);
+      return padded.subarray(0, padded.length - 1).toString('utf8');
+    };
+
+    // 3. Spin up local mock Push Service endpoint (simulating web.push.apple.com)
+    let nextPushStatus = 201;
+    let lastPushHeaders: http.IncomingHttpHeaders = {};
+    let lastPushBody: Buffer = Buffer.alloc(0);
+    let resolvePush!: () => void;
+    let pushReceived = new Promise<void>((r) => {
+      resolvePush = r;
+    });
+
+    const mockPushServer = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(Buffer.from(c)));
+      req.on('end', () => {
+        lastPushHeaders = req.headers;
+        lastPushBody = Buffer.concat(chunks);
+        res.writeHead(nextPushStatus);
+        res.end();
+        resolvePush();
+      });
+    });
+
+    await new Promise<void>((resolve) => mockPushServer.listen(0, '127.0.0.1', resolve));
+    const pushPort = (mockPushServer.address() as AddressInfo).port;
+    const mockEndpoint = `http://127.0.0.1:${pushPort}/push/device-iphone-1`;
+
+    try {
+      // Subscribe offline member
+      const subRes = await app.inject({
+        method: 'POST',
+        url: '/api/push/subscribe',
+        headers: { authorization: `Bearer ${memberToken}` },
+        payload: {
+          endpoint: mockEndpoint,
+          keys: {
+            p256dh: uaPublic.toString('base64url'),
+            auth: authSecret.toString('base64url'),
+          },
+        },
+      });
+      assert.equal(subRes.statusCode, 200);
+      assert.equal(subRes.json().subscriptionCount, 1);
+
+      const memberMe = (
+        await app.inject({
+          method: 'GET',
+          url: '/api/auth/me',
+          headers: { authorization: `Bearer ${memberToken}` },
+        })
+      ).json().user as { id: string };
+
+      // Contacts list exposes hasPush=true even while member is OFFLINE
+      const contactsRes = await app.inject({
+        method: 'GET',
+        url: '/api/contacts',
+        headers: { authorization: `Bearer ${adminToken}` },
+      });
+      const memberContact = contactsRes
+        .json()
+        .contacts.find((c: { id: string }) => c.id === memberMe.id);
+      assert.equal(memberContact.status, 'OFFLINE');
+      assert.equal(memberContact.hasPush, true);
+
+      // 4. Calling an OFFLINE user WITH push subscription succeeds and fires encrypted RFC 8291 Push!
+      const callRes = await app.inject({
+        method: 'POST',
+        url: '/api/contacts/call',
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: { calleeId: memberMe.id, mode: 'VIDEO' },
+      });
+      assert.equal(callRes.statusCode, 201);
+      const wakeCall = callRes.json().call;
+
+      await pushReceived;
+      assert.equal(lastPushHeaders['content-encoding'], 'aes128gcm');
+      assert.equal(lastPushHeaders['urgency'], 'high');
+      assert.ok(Number(lastPushHeaders['ttl']) >= 45);
+      const authHeader = String(lastPushHeaders['authorization'] ?? '');
+      assert.match(authHeader, /^vapid t=[^,]+, k=/);
+
+      // Verify ES256 VAPID signature using the exposed public key
+      const jwtToken = authHeader.slice('vapid t='.length).split(',')[0]!;
+      const [hB64, pB64, sB64] = jwtToken.split('.');
+      const pubKeyObj = crypto.createPublicKey({
+        key: {
+          kty: 'EC',
+          crv: 'P-256',
+          x: vapidPubBuf.subarray(1, 33).toString('base64url'),
+          y: vapidPubBuf.subarray(33, 65).toString('base64url'),
+        },
+        format: 'jwk',
+      });
+      const sigOk = crypto.verify(
+        'sha256',
+        Buffer.from(`${hB64}.${pB64}`, 'ascii'),
+        { key: pubKeyObj, dsaEncoding: 'ieee-p1363' },
+        Buffer.from(sB64!, 'base64url'),
+      );
+      assert.equal(sigOk, true);
+      const jwtPayload = JSON.parse(Buffer.from(pB64!, 'base64url').toString('utf8'));
+      assert.equal(jwtPayload.aud, `http://127.0.0.1:${pushPort}`);
+
+      // Decrypt RFC 8291 ciphertext with the simulated iPhone's private key
+      const decrypted = JSON.parse(decryptRfc8291(lastPushBody));
+      assert.equal(decrypted.type, 'call.incoming');
+      assert.equal(decrypted.callId, wakeCall.id);
+      assert.equal(decrypted.mode, 'VIDEO');
+
+      // Cancel wake call cleanly
+      await app.inject({
+        method: 'POST',
+        url: `/api/calls/${wakeCall.id}/cancel`,
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: {},
+      });
+
+      // 5. Push endpoint returning 410 Gone auto-prunes the expired subscription
+      nextPushStatus = 410;
+      pushReceived = new Promise<void>((r) => {
+        resolvePush = r;
+      });
+      const testRes = await app.inject({
+        method: 'POST',
+        url: '/api/push/test',
+        headers: { authorization: `Bearer ${memberToken}` },
+        payload: {},
+      });
+      assert.equal(testRes.statusCode, 200);
+      assert.equal(testRes.json().cleaned, 1);
+
+      const afterPrune = await app.inject({
+        method: 'GET',
+        url: '/api/push/config',
+        headers: { authorization: `Bearer ${memberToken}` },
+      });
+      assert.equal(afterPrune.json().subscriptionCount, 0);
+    } finally {
+      await new Promise<void>((resolve) => mockPushServer.close(() => resolve()));
+    }
   });
 });

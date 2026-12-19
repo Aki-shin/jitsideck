@@ -8,9 +8,12 @@ import { useToast } from '../../context/ToastContext';
 import { useI18n } from '../../i18n';
 import { useRealtime } from '../../hooks/useRealtime';
 import {
+  closeServiceWorkerCallNotification,
+  registerServiceWorker,
   showIncomingCallNotification,
   startIncomingRingtone,
   stopIncomingRingtone,
+  syncExistingPushSubscription,
 } from '../../utils/callNotifications';
 import { Button } from '../ui/Primitives';
 
@@ -74,7 +77,19 @@ export function DirectCallOverlay() {
     return () => window.removeEventListener(OUTGOING_CALL_EVENT, onOutgoing);
   }, []);
 
-  // Sync any active ringing call on login / page reload
+  const syncActiveCalls = useCallback(() => {
+    void api
+      .get<{ incomingCall: DirectCallDTO | null; outgoingCall: DirectCallDTO | null }>(
+        '/api/contacts',
+      )
+      .then((res) => {
+        setIncomingCall(res.incomingCall ?? null);
+        setOutgoingCall(res.outgoingCall ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Sync active ringing calls & Web Push subscription on login, page focus, or Push notification tap
   useEffect(() => {
     if (!user) {
       setIncomingCall(null);
@@ -83,22 +98,28 @@ export function DirectCallOverlay() {
       stopAlerts();
       return;
     }
-    let cancelled = false;
-    void api
-      .get<{ incomingCall: DirectCallDTO | null; outgoingCall: DirectCallDTO | null }>(
-        '/api/contacts',
-      )
-      .then((res) => {
-        if (cancelled) return;
-        if (res.incomingCall) setIncomingCall(res.incomingCall);
-        if (res.outgoingCall) setOutgoingCall(res.outgoingCall);
-      })
-      .catch(() => {});
+    void registerServiceWorker();
+    void syncExistingPushSubscription();
+    syncActiveCalls();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncActiveCalls();
+      }
+    };
+    const onSwMessage = (ev: MessageEvent) => {
+      if (ev.data?.type === 'jitsideck:push-click') {
+        syncActiveCalls();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
 
     return () => {
-      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
     };
-  }, [user, stopAlerts]);
+  }, [user, stopAlerts, syncActiveCalls]);
 
   useRealtime((ev) => {
     if (!user) return;
@@ -113,6 +134,7 @@ export function DirectCallOverlay() {
     }
 
     if (ev.type === 'call.accepted') {
+      void closeServiceWorkerCallNotification(call.id);
       if (call.callee.id === user.id) {
         // Dismiss ringing on any other tabs of the callee; the accepting tab navigates directly
         setIncomingCall((prev) => (prev?.id === call.id ? null : prev));
@@ -134,6 +156,7 @@ export function DirectCallOverlay() {
     }
 
     if (ev.type === 'call.declined') {
+      void closeServiceWorkerCallNotification(call.id);
       if (call.callee.id === user.id) {
         setIncomingCall((prev) => (prev?.id === call.id ? null : prev));
       }
@@ -146,6 +169,7 @@ export function DirectCallOverlay() {
     }
 
     if (ev.type === 'call.cancelled') {
+      void closeServiceWorkerCallNotification(call.id);
       if (call.callee.id === user.id) {
         setIncomingCall((prev) => (prev?.id === call.id ? null : prev));
         toast(t('{name} cancelled the call', { name: call.caller.name }), 'info');
@@ -158,6 +182,7 @@ export function DirectCallOverlay() {
     }
 
     if (ev.type === 'call.missed') {
+      void closeServiceWorkerCallNotification(call.id);
       if (call.callee.id === user.id) {
         setIncomingCall((prev) => (prev?.id === call.id ? null : prev));
         toast(t('Missed call from {name}', { name: call.caller.name }), 'info');

@@ -11,8 +11,14 @@ import { getDb } from '../db/client.js';
 import { realtimeHub } from './realtime.service.js';
 import { getRoleById } from './roles.service.js';
 import { getStoredRoomDefaults } from './room-defaults.service.js';
+import {
+  getAllPushSubscribedUserIds,
+  hasPushSubscriptions,
+  sendWebPushToUser,
+} from './web-push.service.js';
 
 const RING_TIMEOUT_MS = 45_000;
+const PUSH_WAKE_RING_TIMEOUT_MS = 60_000;
 const ACCEPTED_HANDOFF_GRACE_MS = 20_000;
 
 export class DirectCallError extends Error {
@@ -137,6 +143,7 @@ export function listContactsForUser(currentUserId: string): {
     role: string;
   }>;
 
+  const pushUserIds = getAllPushSubscribedUserIds();
   let online = 0;
   let busy = 0;
   let offline = 0;
@@ -157,12 +164,14 @@ export function listContactsForUser(currentUserId: string): {
       roleName: roleMeta?.name ?? row.role,
       roleColor: roleMeta?.color ?? 'slate',
       status,
+      hasPush: pushUserIds.has(row.id),
     };
   });
 
   contacts.sort((a, b) => {
     const rankDiff = statusRank(a.status) - statusRank(b.status);
     if (rankDiff !== 0) return rankDiff;
+    if (a.hasPush !== b.hasPush) return a.hasPush ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
 
@@ -218,7 +227,8 @@ export function startDirectCall(
   }
 
   const calleeStatus = realtimeHub.getUserPresence(calleeRow.id);
-  if (calleeStatus === 'OFFLINE') {
+  const calleeHasPush = hasPushSubscriptions(calleeRow.id);
+  if (calleeStatus === 'OFFLINE' && !calleeHasPush) {
     throw new DirectCallError(409, 'Contact is offline');
   }
   if (calleeStatus === 'BUSY' || findRingingCallForUser(calleeRow.id)) {
@@ -267,7 +277,8 @@ export function startDirectCall(
   );
 
   const callId = `call_${nanoid(10)}`;
-  const callExpiresAt = new Date(now.getTime() + RING_TIMEOUT_MS).toISOString();
+  const ringTimeoutMs = calleeStatus === 'OFFLINE' ? PUSH_WAKE_RING_TIMEOUT_MS : RING_TIMEOUT_MS;
+  const callExpiresAt = new Date(now.getTime() + ringTimeoutMs).toISOString();
 
   const dto: DirectCallDTO = {
     id: callId,
@@ -293,7 +304,7 @@ export function startDirectCall(
 
   const timer = setTimeout(() => {
     finalizeRingingCall(callId, 'MISSED', 'call.missed');
-  }, RING_TIMEOUT_MS);
+  }, ringTimeoutMs);
   timer.unref();
 
   activeCalls.set(callId, { dto, timer });
@@ -308,6 +319,28 @@ export function startDirectCall(
     roomSlug,
     payload: { call: dto },
   });
+
+  if (calleeHasPush) {
+    const title = mode === 'AUDIO' ? 'Incoming audio call' : 'Incoming video call';
+    void sendWebPushToUser(
+      calleeRow.id,
+      {
+        type: 'call.incoming',
+        title,
+        body: `${caller.name} is calling you on JitsiDeck`,
+        url: `/?incomingCall=${encodeURIComponent(callId)}`,
+        tag: `jitsideck-call-${callId}`,
+        callId,
+        mode,
+        requireInteraction: true,
+      },
+      {
+        ttl: Math.ceil(ringTimeoutMs / 1000),
+        urgency: 'high',
+        topic: `call-${callId}`,
+      },
+    ).catch(() => {});
+  }
 
   return dto;
 }

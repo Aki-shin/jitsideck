@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { Save, KeyRound, User as UserIcon, Languages, Bell } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Save, KeyRound, User as UserIcon, Languages, Bell, Smartphone } from 'lucide-react';
 import { api, setStoredToken } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { LOCALE_OPTIONS, localizeRoleName, translate, useI18n } from '../../i18n';
 import { resetRealtimeConnection } from '../../hooks/useRealtime';
 import {
+  disableDevicePush,
+  enableNotificationsAndPush,
+  getDevicePushStatus,
   getNotificationPermission,
-  requestNotificationPermission,
+  isIosNeedsHomeScreen,
+  isWebPushSupported,
   showTestNotification,
   type BrowserNotificationPermission,
 } from '../../utils/callNotifications';
@@ -33,24 +37,77 @@ export function ProfileSettingsPanel() {
   const [notifPerm, setNotifPerm] = useState<BrowserNotificationPermission>(() =>
     getNotificationPermission(),
   );
+  const [pushSupported, setPushSupported] = useState(() => isWebPushSupported());
+  const [iosNeedsHomeScreen, setIosNeedsHomeScreen] = useState(() => isIosNeedsHomeScreen());
+  const [deviceSubscribed, setDeviceSubscribed] = useState(false);
+  const [serverPushCount, setServerPushCount] = useState(0);
   const [requestingNotif, setRequestingNotif] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+
+  const refreshPushState = useCallback(async () => {
+    const st = await getDevicePushStatus();
+    setNotifPerm(st.permission);
+    setPushSupported(st.pushSupported);
+    setIosNeedsHomeScreen(st.iosNeedsHomeScreen);
+    setDeviceSubscribed(st.deviceSubscribed);
+    setServerPushCount(st.serverSubscriptionCount);
+  }, []);
+
+  useEffect(() => {
+    void refreshPushState();
+  }, [refreshPushState]);
 
   const handleEnableNotifications = async () => {
     setRequestingNotif(true);
     try {
-      const next = await requestNotificationPermission();
-      setNotifPerm(next);
-      if (next === 'granted') {
+      const res = await enableNotificationsAndPush();
+      setNotifPerm(res.permission);
+      if (res.pushSubscribed) {
+        setDeviceSubscribed(true);
+        setServerPushCount(res.subscriptionCount);
+        toast(t('Push notifications enabled for this device'), 'success');
+      } else if (res.permission === 'granted') {
         toast(t('Browser notifications enabled'), 'success');
-      } else if (next === 'denied') {
+      } else if (res.permission === 'denied') {
         toast(t('Notifications are blocked in your browser settings'), 'info');
+      }
+      if (res.error) {
+        toast(res.error, 'info');
       }
     } finally {
       setRequestingNotif(false);
     }
   };
 
-  const handleTestNotification = () => {
+  const handleDisablePush = async () => {
+    setRequestingNotif(true);
+    try {
+      const res = await disableDevicePush();
+      setDeviceSubscribed(false);
+      setServerPushCount(res.subscriptionCount);
+      toast(t('Push notifications disabled on this device'), 'info');
+    } finally {
+      setRequestingNotif(false);
+    }
+  };
+
+  const handleTestNotification = async () => {
+    if (deviceSubscribed) {
+      setTestingPush(true);
+      try {
+        const res = await api.post<{ ok: boolean; sent: number }>('/api/push/test', {});
+        if (res.ok) {
+          toast(t('Test push sent to your device'), 'success');
+        } else {
+          toast(t('Push delivery failed — try re-enabling notifications'), 'error');
+        }
+      } catch (err) {
+        toast(err instanceof Error ? err.message : t('Failed to send test push'), 'error');
+      } finally {
+        setTestingPush(false);
+      }
+      return;
+    }
     if (showTestNotification(t)) {
       toast(t('Test notification sent'), 'success');
     }
@@ -281,9 +338,9 @@ export function ProfileSettingsPanel() {
         </div>
       </Card>
 
-      {/* Browser notifications card */}
+      {/* Push & browser notifications card (iPhone Home Screen PWA + Desktop) */}
       <Card className="p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900/5 text-slate-700">
               <Bell className="h-4 w-4" />
@@ -291,44 +348,87 @@ export function ProfileSettingsPanel() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  {t('Browser notifications')}
+                  {t('Push & browser notifications')}
                 </h3>
-                {notifPerm === 'granted' && <Badge tone="emerald">{t('Allowed')}</Badge>}
-                {notifPerm === 'default' && <Badge tone="slate">{t('Not enabled')}</Badge>}
-                {notifPerm === 'denied' && <Badge tone="rose">{t('Blocked')}</Badge>}
-                {notifPerm === 'unsupported' && <Badge tone="slate">{t('Unavailable')}</Badge>}
+                {deviceSubscribed ? (
+                  <Badge tone="emerald">{t('Push active')}</Badge>
+                ) : notifPerm === 'granted' ? (
+                  <Badge tone="cyan">{t('Allowed')}</Badge>
+                ) : notifPerm === 'denied' ? (
+                  <Badge tone="rose">{t('Blocked')}</Badge>
+                ) : iosNeedsHomeScreen ? (
+                  <Badge tone="amber">{t('Home Screen required')}</Badge>
+                ) : notifPerm === 'default' ? (
+                  <Badge tone="slate">{t('Not enabled')}</Badge>
+                ) : (
+                  <Badge tone="slate">{t('Unavailable')}</Badge>
+                )}
               </div>
-              <p className="mt-0.5 text-xs text-slate-500">
-                {notifPerm === 'granted' &&
-                  t('Desktop alerts are enabled for incoming direct calls.')}
-                {notifPerm === 'default' &&
-                  t(
-                    'Receive desktop alerts for incoming calls even when this tab is in the background.',
-                  )}
-                {notifPerm === 'denied' &&
-                  t(
-                    'Notifications are blocked in your browser site settings. Allow them via the address bar lock icon.',
-                  )}
-                {notifPerm === 'unsupported' &&
-                  t('This browser does not support desktop notifications.')}
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                {deviceSubscribed
+                  ? t(
+                      'Web Push is active on this device ({count} subscribed). Incoming calls will wake this device even when locked or closed.',
+                      { count: Math.max(1, serverPushCount) },
+                    )
+                  : iosNeedsHomeScreen
+                    ? t(
+                        'On iPhone, tap Share → Add to Home Screen, then open JitsiDeck from the Home Screen icon to enable Push notifications.',
+                      )
+                    : notifPerm === 'denied'
+                      ? t(
+                          'Notifications are blocked in your browser site settings. Allow them via the address bar lock icon.',
+                        )
+                      : notifPerm === 'granted' && pushSupported
+                        ? t(
+                            'Browser permission is granted. Enable Web Push to receive calls even when the app or tab is closed.',
+                          )
+                        : notifPerm === 'granted'
+                          ? t('Desktop alerts are enabled for incoming direct calls.')
+                          : notifPerm === 'default'
+                            ? t(
+                                'Receive native Web Push alerts for incoming calls on desktop and iPhone Home Screen even when closed.',
+                              )
+                            : t('This browser does not support desktop or push notifications.')}
               </p>
+              {iosNeedsHomeScreen && (
+                <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-800">
+                  <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('Requires iOS 16.4+ opened from Home Screen')}</span>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {notifPerm === 'default' && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {!iosNeedsHomeScreen &&
+              (notifPerm === 'default' || (notifPerm === 'granted' && pushSupported && !deviceSubscribed)) && (
+                <Button
+                  size="sm"
+                  disabled={requestingNotif}
+                  onClick={() => void handleEnableNotifications()}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>{deviceSubscribed ? t('Reconnect') : t('Enable push')}</span>
+                </Button>
+              )}
+            {(deviceSubscribed || notifPerm === 'granted') && (
               <Button
                 size="sm"
-                disabled={requestingNotif}
-                onClick={() => void handleEnableNotifications()}
+                variant="secondary"
+                disabled={testingPush}
+                onClick={() => void handleTestNotification()}
               >
-                <Bell className="h-3.5 w-3.5" />
-                <span>{t('Enable')}</span>
+                <span>{testingPush ? t('Sending…') : t('Test')}</span>
               </Button>
             )}
-            {notifPerm === 'granted' && (
-              <Button size="sm" variant="secondary" onClick={handleTestNotification}>
-                <span>{t('Test')}</span>
+            {deviceSubscribed && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={requestingNotif}
+                onClick={() => void handleDisablePush()}
+              >
+                <span>{t('Disable')}</span>
               </Button>
             )}
           </div>
