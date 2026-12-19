@@ -95,9 +95,9 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Unified max-w-3xl rail with true geometric centering */}
+      {/* Unified max-w-5xl rail with true geometric centering */}
       <header className="sticky top-0 z-40 px-4 pt-5 pb-2 sm:px-6">
-        <div className="glass-header mx-auto grid max-w-3xl grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-[20px] p-2">
+        <div className="glass-header mx-auto grid max-w-5xl grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-[20px] p-2">
           {/* Left: Brand */}
           <NavLink
             to="/"
@@ -206,8 +206,8 @@ export function AppLayout() {
         </div>
       </header>
 
-      <main className="flex-1 px-4 pt-8 pb-12 sm:px-6">
-        <div className="mx-auto max-w-3xl">
+      <main className="flex-1 px-4 pt-6 pb-12 sm:px-6">
+        <div className="mx-auto max-w-5xl">
           <Outlet />
         </div>
       </main>

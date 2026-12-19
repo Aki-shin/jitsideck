@@ -581,6 +581,12 @@ export const RU_TRANSLATIONS: Record<string, string> = {
 
   // Contacts, presence, direct calls & browser notifications
   'Contacts': 'Контакты',
+  'Quick call': 'Быстрый звонок',
+  'Optional topic…': 'Тема (необязательно)…',
+  'Start': 'Начать',
+  'Desktop alerts for incoming calls': 'Уведомления о входящих звонках',
+  'Allowed': 'Разрешены',
+  'Not enabled': 'Выключены',
   'Back to contacts': 'Назад к контактам',
   'Direct call': 'Личный звонок',
   'Online': 'В сети',

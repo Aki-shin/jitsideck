@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Video,
   Zap,
@@ -58,7 +58,6 @@ import {
   type RoomSavePayload,
 } from '../components/rooms/RoomSettingsModal';
 
-type DashboardTab = 'rooms' | 'contacts';
 type ContactFilter = 'ALL' | PresenceStatus;
 
 const NOTIF_BANNER_DISMISSED_KEY = 'jitsideck_notif_banner_dismissed';
@@ -81,18 +80,6 @@ export function DashboardPage() {
   const { toast } = useToast();
   const { locale, t } = useI18n();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-
-  const activeTab: DashboardTab =
-    searchParams.get('tab') === 'contacts' ? 'contacts' : 'rooms';
-
-  const setActiveTab = (next: DashboardTab) => {
-    if (next === 'contacts') {
-      setSearchParams({ tab: 'contacts' }, { replace: true });
-    } else {
-      setSearchParams({}, { replace: true });
-    }
-  };
 
   const initialRooms = getCached<{ rooms: RoomDTO[] }>('/api/rooms')?.rooms;
   const initialContacts = getCached<{ contacts: ContactDTO[] }>('/api/contacts')?.contacts;
@@ -463,148 +450,49 @@ export function DashboardPage() {
   }, [contacts, contactFilter, contactSearch]);
 
   return (
-    <div className="space-y-9" onClick={() => openMenuId && setOpenMenuId(null)}>
-      {/* Hero Spotlight Quick-Call Capsule (single primary black CTA on screen) */}
-      {permissions.canCreateRooms && (
-        <div className="glass-spotlight rounded-[20px] p-2">
-          <form onSubmit={handleQuickStart} className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex flex-1 items-center">
-              <Zap className="pointer-events-none ml-3 h-4 w-4 shrink-0 text-slate-400" />
-              <input
-                type="text"
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder={t('Quick call — optional topic')}
-                className="w-full bg-transparent px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
-              />
-              {quickTitle.trim().length > 0 && (
-                <kbd className="mr-2 hidden rounded-md border border-slate-200/80 bg-white/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline-block">
-                  ↵
-                </kbd>
-              )}
-            </div>
-            <Button
-              type="submit"
-              size="lg"
-              disabled={creatingQuick}
-              className="shrink-0 rounded-[12px] px-5 py-2.5"
-            >
-              <span>{creatingQuick ? t('Starting…') : t('Start call')}</span>
-              <ArrowRight className="h-4 w-4 opacity-80" />
-            </Button>
-          </form>
-        </div>
-      )}
-
-      {/* Rooms & Contacts Section */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
-          {/* Sleek Frosted Glass segmented switcher: Rooms | Contacts */}
-          <div className="inline-flex items-center gap-1 rounded-[14px] border border-white/85 bg-white/55 p-1 ring-1 ring-slate-900/[0.05] backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setActiveTab('rooms')}
-              className={cn(
-                'inline-flex cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-xs font-medium transition',
-                activeTab === 'rooms'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-950',
-              )}
-            >
-              <Video className="h-3.5 w-3.5" />
-              <span>{t('Rooms')}</span>
+    <div onClick={() => openMenuId && setOpenMenuId(null)}>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_356px] lg:items-start">
+        {/* Primary Column: Rooms */}
+        <section className="min-w-0 space-y-3">
+          <div className="flex items-center justify-between gap-3 px-1">
+            <div className="flex items-center gap-2">
+              <h1 className="text-[13px] font-medium tracking-wide text-slate-500">{t('Rooms')}</h1>
               {!loading && (
-                <span
-                  className={cn(
-                    'rounded-full px-1.5 py-0.2 text-[10px] font-medium tabular-nums',
-                    activeTab === 'rooms'
-                      ? 'bg-white/18 text-white'
-                      : 'bg-slate-900/[0.06] text-slate-500',
-                  )}
-                >
+                <span className="rounded-full bg-slate-900/[0.055] px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-500">
                   {rooms.length}
                 </span>
               )}
-            </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('contacts')}
-              className={cn(
-                'inline-flex cursor-pointer items-center gap-2 rounded-[10px] px-3 py-1.5 text-xs font-medium transition',
-                activeTab === 'contacts'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-white/70 hover:text-slate-950',
-              )}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>{t('Contacts')}</span>
-              {!contactsLoading && (
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-full px-1.5 py-0.2 text-[10px] font-medium tabular-nums',
-                    activeTab === 'contacts'
-                      ? 'bg-white/18 text-white'
-                      : contactCounts.online > 0
-                        ? 'bg-emerald-500/15 text-emerald-700'
-                        : 'bg-slate-900/[0.06] text-slate-500',
-                  )}
-                >
-                  {contactCounts.online > 0 && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                  )}
-                  {contactCounts.online > 0 ? contactCounts.online : contactCounts.all}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {activeTab === 'rooms' ? (
-              <>
-                {rooms.length > 4 && (
-                  <div className="relative w-44">
-                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
-                    <Input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={t('Search…')}
-                      className="h-8 rounded-[10px] py-1 pl-8 text-xs"
-                    />
-                  </div>
-                )}
-                {permissions.canCreateRooms && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={openCreate}
-                    className="h-8 rounded-[10px] px-3"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{t('Room')}</span>
-                  </Button>
-                )}
-              </>
-            ) : (
-              contacts.length > 3 && (
-                <div className="relative w-48">
+            <div className="flex items-center gap-2">
+              {rooms.length > 4 && (
+                <div className="relative w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
                   <Input
-                    value={contactSearch}
-                    onChange={(e) => setContactSearch(e.target.value)}
-                    placeholder={t('Search contacts…')}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={t('Search…')}
                     className="h-8 rounded-[10px] py-1 pl-8 text-xs"
                   />
                 </div>
-              )
-            )}
+              )}
+              {permissions.canCreateRooms && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={openCreate}
+                  className="h-8 rounded-[10px] px-3"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{t('Room')}</span>
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
 
-        {activeTab === 'rooms' ? (
-          loading ? (
+          {loading ? (
             <div className="space-y-2.5">
-              {[1, 2].map((i) => (
+              {[1, 2, 3].map((i) => (
                 <div key={i} className="glass-subtle h-[68px] animate-pulse rounded-[20px]" />
               ))}
             </div>
@@ -783,11 +671,78 @@ export function DashboardPage() {
                 );
               })}
             </div>
-          )
-        ) : (
-          <div className="space-y-3">
+          )}
+        </section>
+
+        {/* Right Rail: Compact Quick Call + Live Contacts */}
+        <aside className="min-w-0 space-y-5 lg:sticky lg:top-24">
+          {/* Compact Quick-Call capsule (single primary black CTA on screen) */}
+          {permissions.canCreateRooms && (
+            <div className="glass-spotlight rounded-[20px] p-3">
+              <div className="mb-2 flex items-center gap-1.5 px-1">
+                <Zap className="h-3.5 w-3.5 text-slate-400" />
+                <span className="text-xs font-medium text-slate-500">{t('Quick call')}</span>
+              </div>
+              <form onSubmit={handleQuickStart} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={quickTitle}
+                  onChange={(e) => setQuickTitle(e.target.value)}
+                  placeholder={t('Optional topic…')}
+                  className="min-w-0 flex-1 rounded-[12px] border border-slate-200/80 bg-white/75 px-3 py-2 text-xs text-slate-900 placeholder-slate-400 transition focus:border-slate-400 focus:bg-white focus:outline-none"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={creatingQuick}
+                  className="h-[34px] shrink-0 rounded-[12px] px-3.5"
+                >
+                  <span>{creatingQuick ? t('Starting…') : t('Start')}</span>
+                  <ArrowRight className="h-3.5 w-3.5 opacity-80" />
+                </Button>
+              </form>
+            </div>
+          )}
+
+          {/* Contacts panel */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[13px] font-medium tracking-wide text-slate-500">
+                  {t('Contacts')}
+                </h2>
+                {!contactsLoading && (
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums',
+                      contactCounts.online > 0
+                        ? 'bg-emerald-500/12 text-emerald-700'
+                        : 'bg-slate-900/[0.055] text-slate-500',
+                    )}
+                  >
+                    {contactCounts.online > 0 && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    )}
+                    {contactCounts.online > 0 ? contactCounts.online : contactCounts.all}
+                  </span>
+                )}
+              </div>
+
+              {contacts.length > 4 && (
+                <div className="relative w-36">
+                  <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-slate-400" />
+                  <Input
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder={t('Search…')}
+                    className="h-7 rounded-[9px] py-0.5 pl-7 text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
             {/* Presence status filter pills */}
-            <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+            <div className="flex flex-wrap items-center gap-1 px-0.5">
               {(
                 [
                   { id: 'ALL', label: t('All'), count: contactCounts.all, dot: null },
@@ -818,7 +773,7 @@ export function DashboardPage() {
                     type="button"
                     onClick={() => setContactFilter(pill.id)}
                     className={cn(
-                      'inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition',
+                      'inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition',
                       active
                         ? 'bg-slate-900 text-white shadow-xs'
                         : 'border border-white/80 bg-white/55 text-slate-600 ring-1 ring-slate-900/[0.05] hover:bg-white/85 hover:text-slate-950',
@@ -828,7 +783,7 @@ export function DashboardPage() {
                     <span>{pill.label}</span>
                     <span
                       className={cn(
-                        'tabular-nums text-[11px]',
+                        'tabular-nums text-[10px]',
                         active ? 'text-white/75' : 'text-slate-400',
                       )}
                     >
@@ -839,24 +794,21 @@ export function DashboardPage() {
               })}
             </div>
 
-            {/* One-click Browser Notifications opt-in prompt */}
+            {/* Compact Browser Notifications opt-in strip */}
             {notifPerm === 'default' && !notifBannerDismissed && (
-              <div className="glass-subtle flex flex-wrap items-center justify-between gap-2.5 rounded-[18px] px-4 py-2.5">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-slate-900/6 text-slate-700">
-                    <Bell className="h-3.5 w-3.5" />
-                  </div>
-                  <p className="text-xs text-slate-600">
-                    {t(
-                      'Enable browser notifications for incoming calls even when this tab is in the background.',
-                    )}
-                  </p>
+              <div className="glass-subtle flex items-center justify-between gap-2 rounded-[16px] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Bell className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <span className="truncate text-[11px] text-slate-600">
+                    {t('Desktop alerts for incoming calls')}
+                  </span>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
                     size="xs"
                     variant="secondary"
                     onClick={() => void handleEnableBrowserNotif()}
+                    className="px-2 py-0.5 text-[11px]"
                   >
                     {t('Enable')}
                   </Button>
@@ -864,46 +816,47 @@ export function DashboardPage() {
                     type="button"
                     title={t('Dismiss')}
                     onClick={handleDismissNotifBanner}
-                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/75 hover:text-slate-700"
+                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/75 hover:text-slate-700"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-3 w-3" />
                   </button>
                 </div>
               </div>
             )}
 
             {contactsLoading ? (
-              <div className="space-y-2.5">
-                {[1, 2].map((i) => (
-                  <div key={i} className="glass-subtle h-[68px] animate-pulse rounded-[20px]" />
-                ))}
-              </div>
+              <div className="glass-subtle h-44 animate-pulse rounded-[20px]" />
             ) : contacts.length === 0 ? (
-              <EmptyState
-                icon={Users}
-                title={t('No other contacts yet')}
-                description={t('Add team members in Settings → Users to call them directly.')}
-              />
+              <div className="glass-subtle flex flex-col items-center justify-center rounded-[20px] px-4 py-8 text-center">
+                <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl border border-white/90 bg-white/75 text-slate-500">
+                  <Users className="h-4 w-4" />
+                </div>
+                <div className="text-xs font-semibold text-slate-700">
+                  {t('No other contacts yet')}
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {t('Add team members in Settings → Users to call them directly.')}
+                </p>
+              </div>
             ) : filteredContacts.length === 0 ? (
-              <EmptyState
-                icon={Users}
-                title={t('No contacts match this filter')}
-                description={t('Try switching the status filter or clearing the search query.')}
-                action={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setContactFilter('ALL');
-                      setContactSearch('');
-                    }}
-                  >
-                    {t('Show all')}
-                  </Button>
-                }
-              />
+              <div className="glass-subtle flex flex-col items-center justify-center rounded-[20px] px-4 py-7 text-center">
+                <div className="text-xs font-medium text-slate-600">
+                  {t('No contacts match this filter')}
+                </div>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  className="mt-2.5"
+                  onClick={() => {
+                    setContactFilter('ALL');
+                    setContactSearch('');
+                  }}
+                >
+                  {t('Show all')}
+                </Button>
+              </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="glass-panel max-h-[520px] divide-y divide-slate-900/[0.055] overflow-y-auto rounded-[20px]">
                 {filteredContacts.map((contact) => {
                   const isOnline = contact.status === 'ONLINE';
                   const isBusy = contact.status === 'BUSY';
@@ -913,15 +866,15 @@ export function DashboardPage() {
                   return (
                     <div
                       key={contact.id}
-                      className="glass-panel group flex items-center justify-between gap-3 rounded-[20px] px-3.5 py-3 transition-all duration-150 hover:bg-white/75"
+                      className="group flex items-center justify-between gap-2.5 px-3.5 py-2.5 transition hover:bg-white/60"
                     >
-                      <div className="flex min-w-0 items-center gap-3.5">
-                        <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-white/80 text-xs font-semibold text-slate-700 ring-1 ring-slate-900/[0.07]">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-white/80 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-900/[0.07]">
                           {contact.avatarUrl ? (
                             <img
                               src={contact.avatarUrl}
                               alt=""
-                              className="h-full w-full rounded-[12px] object-cover"
+                              className="h-full w-full rounded-[10px] object-cover"
                             />
                           ) : (
                             getContactInitials(contact.name)
@@ -939,23 +892,13 @@ export function DashboardPage() {
                         </div>
 
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-[15px] font-semibold tracking-tight text-slate-900">
-                              {contact.name}
-                            </span>
-                            <Badge tone={contact.roleColor} className="px-2 py-0 text-[11px]">
-                              {roleLabel}
-                            </Badge>
+                          <div className="truncate text-[13.5px] font-semibold tracking-tight text-slate-900">
+                            {contact.name}
                           </div>
-
-                          <div className="mt-0.5 flex items-center gap-1.5 text-xs">
-                            <span className="truncate font-mono text-[11px] text-slate-400">
-                              {contact.email}
-                            </span>
-                            <span className="text-slate-300">·</span>
+                          <div className="flex items-center gap-1.5 text-[11px]">
                             <span
                               className={cn(
-                                'font-medium',
+                                'shrink-0 font-medium',
                                 isOnline
                                   ? 'text-emerald-700'
                                   : isBusy
@@ -965,11 +908,13 @@ export function DashboardPage() {
                             >
                               {isOnline ? t('Online') : isBusy ? t('Busy') : t('Offline')}
                             </span>
+                            <span className="text-slate-300">·</span>
+                            <span className="truncate text-slate-400">{roleLabel}</span>
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-1">
                         {isOnline ? (
                           <>
                             <button
@@ -977,7 +922,7 @@ export function DashboardPage() {
                               disabled={Boolean(callingId)}
                               title={t('Audio call')}
                               onClick={() => void handleStartDirectCall(contact, 'AUDIO')}
-                              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] border border-white/85 bg-white/75 text-slate-600 ring-1 ring-slate-900/[0.06] transition hover:bg-white hover:text-slate-950 disabled:pointer-events-none disabled:opacity-45"
+                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[9px] border border-white/85 bg-white/75 text-slate-600 ring-1 ring-slate-900/[0.06] transition hover:bg-white hover:text-slate-950 disabled:pointer-events-none disabled:opacity-45"
                             >
                               <Phone className="h-3.5 w-3.5" />
                             </button>
@@ -986,16 +931,18 @@ export function DashboardPage() {
                               disabled={Boolean(callingId)}
                               title={t('Video call')}
                               onClick={() => void handleStartDirectCall(contact, 'VIDEO')}
-                              className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] bg-white/80 px-3 text-xs font-medium text-slate-800 ring-1 ring-slate-900/[0.08] shadow-2xs transition-all hover:bg-slate-900 hover:text-white hover:ring-slate-900 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45"
+                              className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-[9px] bg-white/80 px-2.5 text-[11px] font-medium text-slate-800 ring-1 ring-slate-900/[0.08] shadow-2xs transition-all hover:bg-slate-900 hover:text-white hover:ring-slate-900 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45"
                             >
-                              <Video className="h-3.5 w-3.5" />
+                              <Video className="h-3 w-3" />
                               <span>{isCallingThis ? t('Calling…') : t('Call')}</span>
                             </button>
                           </>
                         ) : isBusy ? (
-                          <Badge tone="amber">{t('In a call')}</Badge>
+                          <Badge tone="amber" className="px-2 py-0.5 text-[10px]">
+                            {t('In a call')}
+                          </Badge>
                         ) : (
-                          <span className="px-2 text-xs text-slate-400">{t('Offline')}</span>
+                          <span className="px-1 text-[11px] text-slate-400">{t('Offline')}</span>
                         )}
                       </div>
                     </div>
@@ -1003,9 +950,9 @@ export function DashboardPage() {
                 })}
               </div>
             )}
-          </div>
-        )}
-      </section>
+          </section>
+        </aside>
+      </div>
 
       {/* Full Jitsi Room Settings Modal */}
       <RoomSettingsModal

@@ -293,8 +293,8 @@ export function ProfileSettingsPanel() {
                 <h3 className="text-sm font-semibold text-slate-900">
                   {t('Browser notifications')}
                 </h3>
-                {notifPerm === 'granted' && <Badge tone="emerald">{t('Enabled')}</Badge>}
-                {notifPerm === 'default' && <Badge tone="slate">{t('Off')}</Badge>}
+                {notifPerm === 'granted' && <Badge tone="emerald">{t('Allowed')}</Badge>}
+                {notifPerm === 'default' && <Badge tone="slate">{t('Not enabled')}</Badge>}
                 {notifPerm === 'denied' && <Badge tone="rose">{t('Blocked')}</Badge>}
                 {notifPerm === 'unsupported' && <Badge tone="slate">{t('Unavailable')}</Badge>}
               </div>

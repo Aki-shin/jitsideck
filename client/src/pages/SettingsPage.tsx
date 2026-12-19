@@ -313,7 +313,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-3xl space-y-6">
       {/* Unified settings section switcher */}
       {tabs.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-3">

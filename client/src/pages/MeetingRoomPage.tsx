@@ -264,7 +264,6 @@ export function MeetingRoomPage() {
   );
 
   const handleConferenceLeft = useCallback(() => {
-    const isDirect = Boolean(joinData?.room.slug.startsWith('direct-'));
     if (activeCallSlugRef.current) {
       const activeSlug = activeCallSlugRef.current;
       activeCallSlugRef.current = null;
@@ -276,12 +275,12 @@ export function MeetingRoomPage() {
       void api.post(`/api/sessions/${sid}/end`, {}).catch(() => {});
     }
     if (user) {
-      navigate(isDirect ? '/?tab=contacts' : '/');
+      navigate('/');
     } else {
       setJoinData(null);
       setJoined(false);
     }
-  }, [joinData, navigate, reportCallState, user]);
+  }, [navigate, reportCallState, user]);
 
   const defaultGuestInvite = invites.find((i) => !i.isRevoked && i.role === 'GUEST');
   const shareUrl = joinData?.room.allowPublicJoin
@@ -444,7 +443,7 @@ export function MeetingRoomPage() {
               }
               bridgeRef.current?.hangup();
               if (user) {
-                navigate(isDirectCall ? '/?tab=contacts' : '/');
+                navigate('/');
               } else {
                 setJoinData(null);
                 setJoined(false);
